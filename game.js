@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import {createWorld,bounds} from './world.js?v=3.0';
-import {createNetwork} from './net.js?v=3.0';
-import {createCombat} from './bots.js?v=3.0';
+import {createWorld,bounds} from './world.js?v=3.1';
+import {createNetwork} from './net.js?v=3.1';
+import {createCombat} from './bots.js?v=3.1';
 const panel=document.querySelector('#panel'),error=document.querySelector('#error');
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.prepend(renderer.domElement);
 const scene=new THREE.Scene();const world=createWorld(scene);
