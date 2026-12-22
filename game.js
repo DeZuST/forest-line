@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import {createWorld,bounds} from './world.js?v=4.0';
-import {createNetwork} from './net.js?v=4.0';
-import {createCombat} from './bots.js?v=4.0';
+import {createWorld,bounds} from './world.js?v=4.1';
+import {createNetwork} from './net.js?v=4.1';
+import {createCombat} from './bots.js?v=4.1';
 const panel=document.querySelector('#panel'),error=document.querySelector('#error');
-const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.body.prepend(renderer.domElement);
-const scene=new THREE.Scene();const world=createWorld(scene);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();const world=createWorld(scene);world.setupEnvironment(renderer);
 renderer.domElement.tabIndex=0;
 const playing=()=>document.pointerLockElement===renderer.domElement||document.body.dataset.playing==='true';world.isPlaying=playing;
 const camera=new THREE.PerspectiveCamera(88,innerWidth/innerHeight,.05,220);camera.position.set(0,.95,0);camera.rotation.order='YXZ';
@@ -12,16 +12,16 @@ const combat=createCombat(scene,camera,world);
 const audio=createAudio();world.sound=audio.play;
 const postScene=new THREE.Scene(),postCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 const target=new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType,depthBuffer:true,samples:2});
-const post=new THREE.ShaderMaterial({uniforms:{tDiffuse:{value:target.texture},time:{value:0},strength:{value:1},aberration:{value:.0012},grain:{value:.025}},vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,fragmentShader:`uniform sampler2D tDiffuse;uniform float time,strength,aberration,grain;varying vec2 vUv;
+const post=new THREE.ShaderMaterial({uniforms:{tDiffuse:{value:target.texture},time:{value:0},strength:{value:1},aberration:{value:.0012},grain:{value:.008}},vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,fragmentShader:`uniform sampler2D tDiffuse;uniform float time,strength,aberration,grain;varying vec2 vUv;
  float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
- void main(){vec2 p=vUv*2.-1.;float r=dot(p,p);vec2 uv=.5+p*(1.+strength*.075*r)*(.5/(1.+strength*.15));vec2 ca=p*aberration*r*strength;vec3 c=vec3(texture2D(tDiffuse,uv+ca).r,texture2D(tDiffuse,uv).g,texture2D(tDiffuse,uv-ca).b);float mask=step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);c*=mask*(1.-strength*.22*r);c+=strength*grain*(hash(vUv*vec2(1920.,1080.)+fract(time)*100.)-.5);gl_FragColor=vec4(max(c,vec3(0.)),1.);
+ void main(){vec2 p=vUv*2.-1.;float r=dot(p,p);vec2 uv=.5+p*(1.+strength*.075*r)*(.5/(1.+strength*.15));vec2 ca=p*aberration*r*strength;vec3 c=vec3(texture2D(tDiffuse,uv+ca).r,texture2D(tDiffuse,uv).g,texture2D(tDiffuse,uv-ca).b);float mask=step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);c*=mask*(1.-strength*.13*r);c+=strength*grain*(hash(vUv*vec2(1920.,1080.)+fract(time)*100.)-.5);gl_FragColor=vec4(max(c,vec3(0.)),1.);
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  }`});postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),post));
-function quality(){const level=Number(document.querySelector('#quality').value);renderer.setPixelRatio(Math.min(devicePixelRatio,level));world.setQuality(level);renderer.shadowMap.enabled=level>1;target.samples=level>1.5?4:level>1?2:0;target.dispose();const size=renderer.getDrawingBufferSize(new THREE.Vector2());target.setSize(size.x,size.y);post.uniforms.strength.value=document.querySelector('#effects').checked?1:0;}
+function quality(){const level=Number(document.querySelector('#quality').value);renderer.setPixelRatio(Math.min(devicePixelRatio,level>1.5?1.5:level>1?1:.8));world.setQuality(level);renderer.shadowMap.needsUpdate=true;renderer.shadowMap.enabled=level>1;target.samples=level>1.5?4:level>1?2:0;target.dispose();const size=renderer.getDrawingBufferSize(new THREE.Vector2());target.setSize(size.x,size.y);post.uniforms.strength.value=document.querySelector('#effects').checked?1:0;}
 quality();
 const keys=new Set();const net=createNetwork(scene,camera,combat,keys);combat.bindNetwork(net);
-let yaw=0,pitch=0,last=performance.now(),stride=0,fpsTime=0,fpsFrames=0;
+let yaw=0,pitch=0,last=performance.now(),stride=0,shadowTime=0,fpsTime=0,fpsFrames=0;
 document.querySelector('#start').onclick=async()=>{if(combat.state.ended){combat.reset();error.textContent='';}audio.start();try{await renderer.domElement.requestPointerLock();}catch(e){document.body.dataset.playing='true';panel.style.display='none';renderer.domElement.focus();document.querySelector('#status').textContent='WASD — движение · ПКМ + мышь — обзор · ЛКМ — огонь · Esc — меню';}};
 document.addEventListener('pointerlockchange',()=>{document.body.dataset.playing='false';panel.style.display=document.pointerLockElement===renderer.domElement?'none':'grid';keys.clear();});
 document.addEventListener('mousemove',e=>{if(!playing()||(!document.pointerLockElement&&!(e.buttons&2)))return;yaw-=e.movementX*.002;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.002,-1.35,1.35);});
@@ -29,7 +29,7 @@ document.addEventListener('keydown',e=>{if(e.code==='Escape'&&!document.pointerL
 document.querySelector('#quality').onchange=quality;document.querySelector('#effects').onchange=quality;document.querySelector('#volume').oninput=e=>audio.volume(Number(e.target.value));
 window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);quality();});
 function frame(now){requestAnimationFrame(frame);const elapsed=(now-last)/1000;const dt=Math.min(elapsed,.05);fpsTime+=elapsed;fpsFrames++;last=now;let moving=false;if(playing()&&combat.state.health>0){let x=Number(keys.has('KeyD'))-Number(keys.has('KeyA')),z=Number(keys.has('KeyS'))-Number(keys.has('KeyW'));const length=Math.hypot(x,z);moving=length>0;if(moving){x/=length;z/=length;const speed=keys.has('KeyC')?1.5:keys.has('ShiftLeft')?5:3;camera.position.x=THREE.MathUtils.clamp(camera.position.x+(x*Math.cos(yaw)+z*Math.sin(yaw))*speed*dt,-bounds.x,bounds.x);camera.position.z=THREE.MathUtils.clamp(camera.position.z+(-x*Math.sin(yaw)+z*Math.cos(yaw))*speed*dt,-bounds.z,bounds.z);stride+=dt*speed*2.7;}}
- const targetY=keys.has('KeyC')?.05:.95;camera.position.y=THREE.MathUtils.lerp(camera.position.y,targetY+(moving?Math.sin(stride)*.035:0),1-Math.exp(-dt*12));net.update(dt);combat.update(dt);camera.rotation.set(pitch+combat.getKick(),yaw,moving?Math.cos(stride*.5)*.008:0);audio.update(camera,dt,moving);combat.animate?.(stride,moving);post.uniforms.time.value=now*.001;renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.setRenderTarget(null);renderer.render(postScene,postCamera);if(fpsTime>.5){document.querySelector('#fps').textContent=Math.round(fpsFrames/fpsTime)+' FPS';fpsTime=0;fpsFrames=0;}}
+ const targetY=keys.has('KeyC')?.05:.95;camera.position.y=THREE.MathUtils.lerp(camera.position.y,targetY+(moving?Math.sin(stride)*.035:0),1-Math.exp(-dt*12));net.update(dt);combat.update(dt);camera.rotation.set(pitch+combat.getKick(),yaw,moving?Math.cos(stride*.5)*.008:0);audio.update(camera,dt,moving);combat.animate?.(stride,moving);post.uniforms.time.value=now*.001;if(now-shadowTime>200){renderer.shadowMap.needsUpdate=true;shadowTime=now;}renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.setRenderTarget(null);renderer.render(postScene,postCamera);if(fpsTime>.5){document.querySelector('#fps').textContent=Math.round(fpsFrames/fpsTime)+' FPS';fpsTime=0;fpsFrames=0;const assets=world.getTextureStatus();document.querySelector('#assets').textContent=assets.failed?'Часть текстур недоступна':assets.loaded<15?'Загрузка материалов…':'';}}
 requestAnimationFrame(frame);
 
 function createAudio(){
