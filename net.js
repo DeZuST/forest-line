@@ -1,2 +1,40 @@
-// Этап 3: комнаты PeerJS и синхронизация.
+import * as THREE from 'three';
 export const MAX_PLAYERS=4;
+const PREFIX='forest-line-v3-';
+export function createNetwork(scene,camera,combat,keys){
+ let peer=null,hostLink=null,role='solo',id='local',room='',tick=0,lastPacket=0;
+ const links=new Map(),players=new Map(),avatars=new Map();
+ const info=document.querySelector('#room-status'),code=document.querySelector('#room-code'),link=document.querySelector('#room-link');
+ const say=text=>info.textContent=text;
+ const blank=()=>({p:[0,.95,0],yaw:0,pitch:0,health:100,ammo:30,grenades:3,reload:0,fire:0,revive:0,input:{}});
+ function leave(message='Одиночная игра'){role='solo';for(const c of links.values())c.close();links.clear();hostLink?.close();hostLink=null;peer?.destroy();peer=null;players.clear();for(const mesh of avatars.values())scene.remove(mesh);avatars.clear();combat.reset();say(message);link.hidden=true;room='';history.replaceState(null,'',location.pathname+location.search);}
+ function send(c,data){if(c?.open&&c.bufferSize<8)c.send(data);}
+ function wire(c){c.on('error',()=>say('Ошибка соединения WebRTC'));c.on('close',()=>{if(role==='client'&&c===hostLink)leave('Хост вышел. Комната закрыта; доступна одиночная игра.');else{links.delete(c.peer);players.delete(c.peer);say(`Комната ${room} · ${players.size}/4 · игрок вышел`);}});}
+ async function open(host){leave('Соединение с PeerJS…');role=host?'host':'client';if(!window.Peer){leave('PeerJS не загрузился. Проверьте доступ к CDN.');return;}
+ room=host?Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[n%32]).join(''):code.value.trim().toUpperCase();
+ if(!/^[A-Z0-9]{6}$/.test(room)){leave('Введите код из 6 символов');return;}
+ const requestedRoom=room;peer=new window.Peer(host?PREFIX+room:undefined,{debug:0});
+ const ownPeer=peer;let connected=false;const timeout=setTimeout(()=>{if(peer===ownPeer&&!connected)leave('Подключение не удалось за 15 секунд. Проверьте код и сеть.');},15000);
+ peer.on('error',e=>{clearTimeout(timeout);if(peer===ownPeer)leave(`Ошибка подключения: ${e.type}. Попробуйте ещё раз.`);});
+ peer.on('disconnected',()=>say('Сигнальный сервер недоступен. Текущие соединения сохраняются.'));
+ peer.on('open',value=>{if(peer!==ownPeer)return;id=value;players.set(id,blank());if(host){connected=true;clearTimeout(timeout);showRoom();}else{hostLink=peer.connect(PREFIX+requestedRoom,{reliable:true,serialization:'json',metadata:{version:3}});wire(hostLink);hostLink.on('data',data=>{if(!data||typeof data!=='object')return;if(data.type==='reject'){leave(data.reason);return;}if(data.type==='snapshot'){connected=true;clearTimeout(timeout);lastPacket=performance.now();players.clear();for(const [pid,p] of data.players)players.set(pid,p);const me=players.get(id);if(me){combat.applyState(me,data.combat);const correction=new THREE.Vector3(...me.p).sub(camera.position);if(correction.length()>2)camera.position.copy(new THREE.Vector3(...me.p));else camera.position.addScaledVector(correction,.15);}combat.applyBots(data.bots);showRoom();}});}});
+ peer.on('connection',c=>{if(role!=='host'){c.on('open',()=>c.close());return;}wire(c);c.on('open',()=>{if(links.size>=3||c.metadata?.version!==3){send(c,{type:'reject',reason:'Комната заполнена или версии игры различаются'});setTimeout(()=>c.close(),300);return;}links.set(c.peer,c);const player=blank();player.p[0]=links.size*1.5;players.set(c.peer,player);showRoom();});c.on('data',data=>{const p=players.get(c.peer);if(!p||data?.type!=='input')return;const a=data.input;if(!a||![a.x,a.z,a.yaw,a.pitch].every(Number.isFinite))return;p.input={x:THREE.MathUtils.clamp(a.x,-1,1),z:THREE.MathUtils.clamp(a.z,-1,1),yaw:Math.atan2(Math.sin(a.yaw),Math.cos(a.yaw)),pitch:THREE.MathUtils.clamp(a.pitch,-1.35,1.35),crouch:!!a.crouch,sprint:!!a.sprint,fire:!!a.fire,revive:!!a.revive};if(a.reload&&p.ammo<30&&!p.reload)p.reload=2.2;if(a.grenade&&p.grenades&&p.health>0){p.grenades--;combat.remoteGrenade(p);} });});
+ }
+ function showRoom(){code.value=room;link.hidden=false;link.value=location.origin+location.pathname+'#room='+room;history.replaceState(null,'','#room='+room);say(`Комната ${room} · ${players.size}/4 · ${role==='host'?'вы — хост':'подключено'}`);}
+ document.querySelector('#create-room').onclick=()=>open(true);document.querySelector('#join-room').onclick=()=>open(false);document.querySelector('#leave-room').onclick=()=>leave();
+ document.querySelector('#copy-room').onclick=async()=>{try{await navigator.clipboard.writeText(link.value);say('Ссылка скопирована');}catch{link.focus();link.select();say('Скопируйте выделенную ссылку');}};
+ const fromHash=new URLSearchParams(location.hash.slice(1)).get('room');if(fromHash)code.value=fromHash.toUpperCase();
+ const input={fire:false,grenade:false,reload:false};document.addEventListener('mousedown',e=>{if(e.button===0&&document.pointerLockElement)input.fire=true;});document.addEventListener('mouseup',()=>input.fire=false);document.addEventListener('pointerlockchange',()=>input.fire=false);document.addEventListener('keydown',e=>{if(!document.pointerLockElement||e.repeat)return;if(e.code==='KeyR')input.reload=true;if(e.code==='KeyG')input.grenade=true;});
+ function avatar(pid,p,dt){let mesh=avatars.get(pid);if(!mesh){mesh=new THREE.Group();const mat=new THREE.MeshStandardMaterial({color:0x687d88});for(const [w,h,d,x,y] of [[.55,.7,.32,0,-.2],[.3,.3,.3,0,.32],[.18,.65,.2,-.16,-.85],[.18,.65,.2,.16,-.85]]){const part=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);part.position.set(x,y,0);mesh.add(part);}scene.add(mesh);mesh.position.fromArray(p.p);avatars.set(pid,mesh);}mesh.position.lerp(new THREE.Vector3(...p.p),1-Math.exp(-dt*12));mesh.rotation.y+=Math.atan2(Math.sin(p.yaw-mesh.rotation.y),Math.cos(p.yaw-mesh.rotation.y))*(1-Math.exp(-dt*12));mesh.rotation.z=p.health<=0?1.4:0;}
+ return {get role(){return role;},get players(){return players;},update(dt){
+ if(role==='solo')return;const locked=!!document.pointerLockElement;const local={x:locked?Number(keys.has('KeyD'))-Number(keys.has('KeyA')):0,z:locked?Number(keys.has('KeyS'))-Number(keys.has('KeyW')):0,yaw:camera.rotation.y,pitch:camera.rotation.x,crouch:locked&&keys.has('KeyC'),sprint:locked&&keys.has('ShiftLeft'),revive:locked&&keys.has('KeyE'),fire:locked&&input.fire,reload:input.reload,grenade:input.grenade};
+ if(role==='host'){
+ const me=players.get(id);if(me){me.p=camera.position.toArray();me.yaw=local.yaw;me.input=local;me.health=combat.state.health;me.ammo=combat.state.ammo;me.grenades=combat.state.grenades;}
+ for(const [pid,p] of players){if(pid===id)continue;const a=p.input;p.yaw=a.yaw||0;p.pitch=a.pitch||0;const len=Math.max(1,Math.hypot(a.x||0,a.z||0)),speed=a.crouch?1.5:a.sprint?5:3;if(p.health>0){p.p[0]=THREE.MathUtils.clamp(p.p[0]+((a.x||0)*Math.cos(p.yaw)+(a.z||0)*Math.sin(p.yaw))/len*speed*dt,-22,22);p.p[2]=THREE.MathUtils.clamp(p.p[2]+(-(a.x||0)*Math.sin(p.yaw)+(a.z||0)*Math.cos(p.yaw))/len*speed*dt,-3,3);}p.p[1]=a.crouch?.05:.95;combat.remoteStep(p,dt);}
+ for(const p of players.values()){if(p.health<=0){p.revive=0;continue;}if(p.input.revive){const wounded=[...players.values()].find(q=>q!==p&&q.health<=0&&new THREE.Vector3(...q.p).distanceTo(new THREE.Vector3(...p.p))<3);if(wounded){p.revive+=dt;if(p.revive>=3){wounded.health=50;if(wounded===me){combat.state.health=50;combat.state.ended=false;}p.revive=0;}}else p.revive=0;}else p.revive=0;}
+ }
+ tick+=dt;if(tick>=.05){tick=0;if(role==='client')send(hostLink,{type:'input',input:local});else{const snapshot={type:'snapshot',players:[...players].map(([pid,p])=>[pid,{p:p.p,yaw:p.yaw,health:p.health,ammo:p.ammo,grenades:p.grenades,reload:p.reload}]),combat:combat.snapshot(),bots:combat.botSnapshot()};for(const c of links.values())send(c,snapshot);}input.grenade=false;input.reload=false;}
+ for(const [pid,p] of players)if(pid!==id)avatar(pid,p,dt);for(const [pid,m] of avatars)if(!players.has(pid)){scene.remove(m);avatars.delete(pid);}
+ if(role==='client'&&lastPacket&&performance.now()-lastPacket>10000)leave('Связь с хостом потеряна. Комната закрыта.');
+ }};
+}
